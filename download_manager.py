@@ -25,7 +25,7 @@ class CopernicusDownloader:
         filename = f"italy_{year}_{month}_{variable}.nc"
         download_path = os.path.join(self.download_dir, filename)
         
-        print(f"⬇️ Requesting data: {year}-{month} | {variable}...")
+        print(f"Requesting data: {year}-{month} | {variable}...")
         
         try:
             # The API often returns a ZIP if the request is large, or NC if small.
@@ -49,7 +49,7 @@ class CopernicusDownloader:
             return self._handle_file_extraction(temp_zip, filename)
 
         except Exception as e:
-            print(f"❌ API Error: {e}")
+            print(f"API Error: {e}")
             return None
 
     def _handle_file_extraction(self, source_file, target_filename):
@@ -65,7 +65,7 @@ class CopernicusDownloader:
 
         # Logic: Check if it is actually a ZIP
         if zipfile.is_zipfile(source_file):
-            print("📦 File is zipped. Extracting...")
+            print("File is zipped. Extracting...")
             with zipfile.ZipFile(source_file, 'r') as zip_ref:
                 zip_ref.extractall(self.extract_dir)
             
@@ -78,7 +78,7 @@ class CopernicusDownloader:
                 return final_nc_path
         else:
             # If it's not a zip, it's likely the direct NetCDF file
-            print("📄 File downloaded directly as NetCDF.")
+            print("File downloaded directly as NetCDF.")
             shutil.move(source_file, final_nc_path)
             return final_nc_path
             
@@ -92,13 +92,13 @@ class CopernicusDownloader:
             print("Warning: No file to convert.")
             return
 
-        print(f"🔄 Converting {os.path.basename(nc_path)} to CSV...")
+        print(f"Converting {os.path.basename(nc_path)} to CSV...")
         ds = xr.open_dataset(nc_path, engine='netcdf4')
         df = ds.to_dataframe().reset_index().dropna()
         
         csv_name = nc_path.replace(".nc", ".csv")
         df.to_csv(csv_name, index=False)
-        print(f"✅ Saved: {csv_name}")
+        print(f"Saved: {csv_name}")
 
 if __name__ == "__main__":
     # Initialize the tool
@@ -125,4 +125,4 @@ if __name__ == "__main__":
             if nc_file:
                 downloader.convert_to_csv(nc_file)
                 
-    print(" All downloads complete! Ready for Geospatial Analysis.")
+    print("All downloads complete! Ready for Geospatial Analysis.")

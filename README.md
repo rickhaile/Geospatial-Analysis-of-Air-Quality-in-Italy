@@ -1,20 +1,57 @@
-# 🌍 Geospatial Analysis of Air Quality in Italy (2013-2022)
+# Geospatial Air Quality Pipeline — Italy, 2013–2022
 
-### 📊 Project Overview
-This engineering project integrates **Geospatial Data** (7,900+ Italian municipalities) with **Environmental Data** (Copernicus CAMS Air Quality sensors) to analyze pollution trends over a decade.
+An end-to-end **ETL pipeline** that turns 10 years of Copernicus CAMS satellite reanalysis data into a clean, municipality-level air-quality dataset for all of Italy — solving the *grid-to-point mismatch* between satellite rasters and the **7,900+ Italian municipalities**.
 
-The core challenge was efficiently mapping point-based municipality data to grid-based satellite data.
+## Pipeline
 
-### ⚙️ Technical Methodology
-1.  **Automated ETL:** Custom Python pipeline (`download_manager.py`) to batch download NetCDF data from the Copernicus API.
-2.  **Spatial Optimization:** Implemented a **KDTree (k-dimensional tree)** algorithm to perform Nearest Neighbor matching between cities and pollution sensors. This reduced spatial lookup time from $O(N^2)$ to $O(N \log N)$.
-3.  **Aggregation:** Processed high-frequency hourly data into daily averages using Pandas.
+```mermaid
+flowchart LR
+    A[Copernicus CAMS API<br/>2013–2022, hourly NetCDF] -->|download_manager.py| B[NetCDF → CSV<br/>xarray]
+    B --> C[Daily averages<br/>per grid point]
+    D[ISTAT municipality<br/>coordinates, 7,900+] --> E
+    C --> E[KDTree nearest-neighbor<br/>matching]
+    E -->|geospatial_analysis.py| F[(Analysis-ready dataset<br/>municipality × date × pollutant)]
+```
 
-### 📂 File Structure
-*   `download_manager.py`: Handles API authentication and NetCDF-to-CSV conversion.
-*   `geospatial_analysis.py`: Performs the KDTree matching and final dataset generation.
+## The Core Problem: Grid-to-Point Mismatch
 
-### 🛠️ Tech Stack
-*   **Python** (Pandas, NumPy, Scipy, Xarray)
-*   **Algorithms:** KDTree (Spatial Indexing)
-*   **Data Sources:** ISTAT (Geography), Copernicus CAMS (Pollution)
+Satellite data comes as a **regular lat/lon grid**; municipalities are **arbitrary points**. Assigning each municipality its nearest grid cell naively requires comparing every municipality against every grid point — **O(N²)**, millions of distance computations per day of data.
+
+**Solution:** build a **KDTree** spatial index over the grid points once, then query each municipality's nearest neighbor in logarithmic time — reducing the matching to **O(N log N)** and making the 10-year × 7,900-municipality join tractable on a laptop.
+
+## Components
+
+| File | Role |
+|---|---|
+| `download_manager.py` | Batch-downloads CAMS reanalysis NetCDF files (handles the API's zip-or-netcdf response ambiguity), converts them to CSV via xarray |
+| `geospatial_analysis.py` | Aggregates hourly readings to daily means per grid point, KDTree-matches municipalities to grid points, exports the merged dataset |
+
+## How to Run
+
+```bash
+pip install -r requirements.txt
+
+# 1. Configure Copernicus ADS credentials (~/.cdsapirc) — free account:
+#    https://ads.atmosphere.copernicus.eu
+
+# 2. Download the raw data (10 years, monthly files)
+python download_manager.py
+
+# 3. Build the municipality-level dataset
+python geospatial_analysis.py --municipalities raw_data/gi_comuni.csv \
+                              --pollution raw_data/pollution_2019_01.csv \
+                              --output final_dataset.csv
+```
+
+## Data Sources
+
+- **[Copernicus CAMS European air quality reanalyses](https://ads.atmosphere.copernicus.eu/datasets/cams-europe-air-quality-reanalyses)** — validated ensemble reanalysis; PM2.5, PM10, ozone
+- **ISTAT** — official coordinates and codes of Italian municipalities
+
+## Tech Stack
+
+**Python** · Pandas · NumPy · SciPy (`KDTree`) · Xarray · NetCDF4 · cdsapi
+
+---
+
+*This pipeline was built for a longitudinal environmental-economics study (regional pollution patterns 2013–2022) during my research internship at the Department of Economics and Social Sciences, UnivPM.*

@@ -1,7 +1,10 @@
-import pandas as pd
-import numpy as np
-from scipy.spatial import KDTree
+import argparse
 import os
+
+import numpy as np
+import pandas as pd
+from scipy.spatial import KDTree
+
 
 class AirQualityAnalyzer:
     def __init__(self, muni_path, pollution_path):
@@ -12,72 +15,76 @@ class AirQualityAnalyzer:
         self.pollution_path = pollution_path
         self.comuni_df = None
         self.pollution_df = None
+        self.daily_avg_df = None
         self.final_df = None
 
     def load_data(self):
         """
         Load the raw Municipality and Pollution datasets.
         """
-        
         if not os.path.exists(self.muni_path):
             raise FileNotFoundError(f"Municipality file not found: {self.muni_path}")
-            
+        if not os.path.exists(self.pollution_path):
+            raise FileNotFoundError(f"Pollution file not found: {self.pollution_path}")
+
         # Handle Italian CSV formatting (semicolon delimiter, comma decimal)
         self.comuni_df = pd.read_csv(self.muni_path, delimiter=';', decimal=',')
-        
-        print("Loading pollution data... (This might take a moment)")
+
+        print("Loading pollution data... (this might take a moment)")
         self.pollution_df = pd.read_csv(self.pollution_path)
-        print(f"✅ Data Loaded. Municipalities: {len(self.comuni_df)}")
+        print(f"Data loaded. Municipalities: {len(self.comuni_df)}")
 
     def calculate_daily_averages(self):
         """
         Aggregate hourly pollution data into daily averages per grid point.
+        Grouping is done on the full calendar date so that data spanning
+        multiple months or years is aggregated correctly.
         """
-        print("📊 Calculating daily average pollution levels...")
+        print("Calculating daily average pollution levels...")
 
-        # Convert time column
         self.pollution_df['time'] = pd.to_datetime(self.pollution_df['time'])
-        self.pollution_df['day'] = self.pollution_df['time'].dt.day
-        
-        pollution_cols = ['ozone', 'pm10', 'pm25']
-        
-        # Group by Latitude, Longitude, and Day -> Calculate Mean
-        self.daily_avg_df = self.pollution_df.groupby(['latitude', 'longitude', 'day'])[pollution_cols].mean().reset_index()
+        self.pollution_df['date'] = self.pollution_df['time'].dt.date
 
-        print(f"✅ Aggregation complete. Condensed to {len(self.daily_avg_df)} rows.")
+        pollution_cols = ['ozone', 'pm10', 'pm25']
+
+        self.daily_avg_df = (
+            self.pollution_df
+            .groupby(['latitude', 'longitude', 'date'])[pollution_cols]
+            .mean()
+            .reset_index()
+        )
+
+        print(f"Aggregation complete. Condensed to {len(self.daily_avg_df)} rows.")
 
     def match_spatial_data(self):
         """
-        The Core Logic: Use KDTree to map Municipalities to nearest Pollution Grid Points.
+        The core logic: use a KDTree to map each municipality to its nearest
+        pollution grid point in O(N log N) instead of O(N^2).
         """
-        print("📍 Performing Nearest Neighbor matching (KDTree)...")
-        
+        print("Performing nearest-neighbor matching (KDTree)...")
+
         # Extract unique grid coordinates
         unique_grid_points = self.daily_avg_df[['latitude', 'longitude']].drop_duplicates()
-        
-        # Prepare arrays for KDTree
+
         muni_coords = np.array(self.comuni_df[['lat', 'lon']])
         grid_coords = np.array(unique_grid_points[['latitude', 'longitude']])
 
-        # Build Tree and Query
+        # Build tree and query nearest grid point for every municipality
         tree = KDTree(grid_coords)
         distances, indices = tree.query(muni_coords)
 
-        # Retrieve the nearest coordinates
         nearest_coords = unique_grid_points.iloc[indices]
-        
-        # Assign back to Municipality DataFrame
         self.comuni_df['nearest_poll_lat'] = nearest_coords['latitude'].values
         self.comuni_df['nearest_poll_lon'] = nearest_coords['longitude'].values
-        
-        print("✅ Spatial matching complete.")
+
+        print("Spatial matching complete.")
 
     def merge_and_export(self, output_path):
         """
-        Merge the matched dataframes and save the final report.
+        Merge the matched dataframes and save the analysis-ready dataset.
         """
-        print("🔗 Merging datasets...")
-        
+        print("Merging datasets...")
+
         self.final_df = pd.merge(
             self.comuni_df,
             self.daily_avg_df,
@@ -85,34 +92,39 @@ class AirQualityAnalyzer:
             right_on=['latitude', 'longitude']
         )
 
-        # Clean up columns for final report
-        final_columns = {
+        # Keep the identifying and measurement columns when present
+        keep_cols = ['denominazione_ita', 'codice_istat', 'date',
+                     'ozone', 'pm10', 'pm25']
+        available = [c for c in keep_cols if c in self.final_df.columns]
+        self.final_df = self.final_df[available].rename(columns={
             'denominazione_ita': 'municipality_name',
             'codice_istat': 'istat_code',
-            'day': 'day_of_month',
-            'ozone': 'avg_ozone',
-            'pm10': 'avg_pm10',
-            'pm25': 'avg_pm25'
-        }
-        
-        # Select only relevant columns if they exist
-        available_cols = [col for col in final_columns.keys() if col in self.final_df.columns]
-        self.final_df = self.final_df[available_cols + ['ozone', 'pm10', 'pm25']] # Keep raw data too just in case
-        
+        })
+
         self.final_df.to_csv(output_path, sep=';', index=False)
-        print(f"💾 Success! Final dataset saved to: {output_path}")
+        print(f"Success! Final dataset saved to: {output_path}")
         print(self.final_df.head(5))
 
-if __name__ == "__main__":
-    # USAGE:
-    # Using relative paths so it works on ANY computer
-    analyzer = AirQualityAnalyzer(
-        muni_path="raw_data/gi_comuni.csv",
-        pollution_path="raw_data/pollution_sample.csv"
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Match Italian municipalities to their nearest CAMS pollution "
+        "grid point and export a daily analysis-ready dataset."
     )
-    
-    # Note: These files need to exist for the script to run locally.
-    # analyzer.load_data()
-    # analyzer.calculate_daily_averages()
-    # analyzer.match_spatial_data()
-    # analyzer.merge_and_export("final_dataset.csv")
+    parser.add_argument("--municipalities", default="raw_data/gi_comuni.csv",
+                        help="ISTAT municipalities CSV (semicolon-delimited)")
+    parser.add_argument("--pollution", default="raw_data/pollution_sample.csv",
+                        help="Pollution CSV produced by download_manager.py")
+    parser.add_argument("--output", default="final_dataset.csv",
+                        help="Path for the merged output CSV")
+    args = parser.parse_args()
+
+    analyzer = AirQualityAnalyzer(args.municipalities, args.pollution)
+    analyzer.load_data()
+    analyzer.calculate_daily_averages()
+    analyzer.match_spatial_data()
+    analyzer.merge_and_export(args.output)
+
+
+if __name__ == "__main__":
+    main()

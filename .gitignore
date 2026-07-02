@@ -1,0 +1,5 @@
+raw_data/
+unzipped_data/
+__pycache__/
+*.nc
+final_dataset.csv

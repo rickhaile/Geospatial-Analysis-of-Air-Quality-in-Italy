@@ -1,0 +1,6 @@
+cdsapi
+pandas
+numpy
+scipy
+xarray
+netcdf4
